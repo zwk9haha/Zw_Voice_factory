@@ -9,7 +9,7 @@ import { QualityWorkbench } from "./QualityWorkbench";
 import { PlatformHome } from "./PlatformHome";
 import { RvcWorkbench } from "./RvcWorkbench";
 import { RuntimeLogPanel } from "./RuntimeLogPanel";
-import { ShortTextWorkbench } from "./ShortTextWorkbench";
+import { ShortTextWorkbench, TextProjectWorkbench } from "./ShortTextWorkbench";
 import { VoiceCatalogWorkbench } from "./VoiceCatalogWorkbench";
 import { WorkflowStudio } from "./WorkflowStudio";
 import type { PlatformProject, ProductionStageId, QualityModelId, RouteMode, RvcWorkspace, SourceSummary } from "./types";
@@ -42,6 +42,7 @@ function App() {
   const [showPlatformHome, setShowPlatformHome] = useState(true);
   const [showVoiceCatalog, setShowVoiceCatalog] = useState(false);
   const [showShortTextConfig, setShowShortTextConfig] = useState(false);
+  const [textProject, setTextProject] = useState<PlatformProject | null>(null);
   const [showWorkflowStudio, setShowWorkflowStudio] = useState(false);
   const [workflowProjectId, setWorkflowProjectId] = useState<string | null>(null);
   const { data: resources } = useQuery({
@@ -196,10 +197,20 @@ function App() {
   }
 
   function openShortTextConfig() {
+    setTextProject(null);
     setShowWorkflowStudio(false);
     setShowPlatformHome(false);
     setShowVoiceCatalog(false);
     setShowShortTextConfig(true);
+  }
+
+  function openProject(project: PlatformProject) {
+    if (project.content_type === "novel") {
+      openNovelProject(project.project_id);
+    } else {
+      openShortTextConfig();
+      setTextProject(project);
+    }
   }
 
   function openPlatformHome() {
@@ -294,7 +305,11 @@ function App() {
         <ContinuousSliceNavigator run={continuousRun} selectedSliceId={selectedSliceId} onSelect={setSelectedSliceId} />
       ) : null}
 
-      {showWorkflowStudio ? <WorkflowStudio onBack={openPlatformHome} projectId={workflowProjectId ?? undefined} /> : showVoiceCatalog ? <VoiceCatalogWorkbench onBack={openPlatformHome} /> : showShortTextConfig ? <ShortTextWorkbench onBack={openPlatformHome} onOpenCatalog={openVoiceCatalog} onProjectCreated={addPlatformProject} /> : showPlatformHome ? <PlatformHome projects={platformProjects} loading={platformProjectsFetching} onRefresh={() => { void refetchPlatformProjects(); }} onOpenNovel={openNovelProject} onProjectCreated={addPlatformProject} onNovelImported={onNovelImported} onOpenCatalog={openVoiceCatalog} onOpenShortText={openShortTextConfig} onOpenWorkflowStudio={openWorkflowStudio} /> : activeStage === "quality_render" ? (
+      {showWorkflowStudio ? <WorkflowStudio onBack={openPlatformHome} projectId={workflowProjectId ?? undefined} /> : showVoiceCatalog ? <VoiceCatalogWorkbench onBack={openPlatformHome} /> : showShortTextConfig ? (
+        textProject
+          ? <TextProjectWorkbench key={textProject.project_id} project={textProject} onBack={openPlatformHome} onOpenCatalog={openVoiceCatalog} />
+          : <ShortTextWorkbench onBack={openPlatformHome} onOpenCatalog={openVoiceCatalog} onProjectCreated={addPlatformProject} onOpenProject={openProject} />
+      ) : showPlatformHome ? <PlatformHome projects={platformProjects} loading={platformProjectsFetching} onRefresh={() => { void refetchPlatformProjects(); }} onOpenProject={openProject} onProjectCreated={addPlatformProject} onNovelImported={onNovelImported} onOpenCatalog={openVoiceCatalog} onOpenShortText={openShortTextConfig} onOpenWorkflowStudio={openWorkflowStudio} /> : activeStage === "quality_render" ? (
         routeMode === "fast"
           ? <FastWorkbench sources={sources} selectedProjectId={activeProjectId} selectedSliceId={selectedSliceId} onProjectChange={selectActiveProject} onStageChange={setActiveStage} />
           : <QualityWorkbench qualityModel={qualityModel} qualityModelLabel={selectedQualityOption?.label ?? "GPT-SoVITS V2"} sources={sources} selectedProjectId={activeProjectId} selectedSliceId={selectedSliceId} onSelectedSliceChange={setSelectedSliceId} onProjectChange={selectActiveProject} onStageChange={setActiveStage} />

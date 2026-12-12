@@ -33,4 +33,7 @@ const platformHome = readFileSync(new URL("../src/PlatformHome.tsx", import.meta
 assert.doesNotMatch(platformHome, /platform-ui-experiments/);
 assert.match(platformHome, /type="file" accept="\.txt,text\/plain"/);
 assert.match(platformHome, /importTxtSource\(/);
+assert.match(platformHome, /useState<PlatformProjectType>\("novel"\)/);
+assert.match(platformHome, /onOpenProject\(project\)/);
+assert.doesNotMatch(platformHome, /createQuickVoicePreview|platform-task-card/);
 console.log("Project UI layout recovery, review access, isolation, and shared demo contract verified");

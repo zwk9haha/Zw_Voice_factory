@@ -1,20 +1,20 @@
 import { ArrowLeft, CheckCircle2, FileText, Library, LoaderCircle, Sparkles, WandSparkles } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { createPlatformProject, createQuickVoicePreview } from "./api";
-import type { PlatformProject, VoiceTask } from "./types";
+import { acceptProjectVoiceSnapshot, createPlatformProject, createQuickVoicePreview, fetchPlatformProjectWorkspace, matchOrGenerateVoice, startVoiceDecisionGeneration } from "./api";
+import type { PlatformProject, ProjectVoiceDecision } from "./types";
 
 interface ShortTextWorkbenchProps {
   onBack: () => void;
   onOpenCatalog: () => void;
   onProjectCreated: (project: PlatformProject) => void;
+  onOpenProject: (project: PlatformProject) => void;
 }
 
-export function ShortTextWorkbench({ onBack, onOpenCatalog, onProjectCreated }: ShortTextWorkbenchProps) {
+export function ShortTextWorkbench({ onBack, onOpenCatalog, onProjectCreated, onOpenProject }: ShortTextWorkbenchProps) {
   const [name, setName] = useState("");
   const [text, setText] = useState("");
   const [analyzeAfterCreate, setAnalyzeAfterCreate] = useState(true);
-  const [createdProject, setCreatedProject] = useState<PlatformProject | null>(null);
-  const [task, setTask] = useState<VoiceTask | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
@@ -25,20 +25,17 @@ export function ShortTextWorkbench({ onBack, onOpenCatalog, onProjectCreated }: 
     }
     setBusy(true);
     setMessage("");
-    setTask(null);
     try {
       const project = await createPlatformProject(name.trim(), "short_text", text.trim());
       onProjectCreated(project);
-      setCreatedProject(project);
-      setName("");
-      setText("");
       if (analyzeAfterCreate) {
-        setMessage("项目已创建，正在分析说话人和情绪…");
-        setTask(await createQuickVoicePreview(project.project_id));
-        setMessage("分析完成，可以检查说话人分配并继续生成");
-      } else {
-        setMessage("项目已创建，可从平台首页进入分析");
+        try {
+          await createQuickVoicePreview(project.project_id);
+        } catch {
+          // Open the saved project so analysis can be retried there.
+        }
       }
+      onOpenProject(project);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "短文本项目创建失败");
     } finally {
@@ -80,7 +77,97 @@ export function ShortTextWorkbench({ onBack, onOpenCatalog, onProjectCreated }: 
         </aside>
       </div>
 
-      {createdProject && task && <section className="short-text-result-card"><header><div><span className="eyebrow">ANALYSIS RESULT</span><h2>{createdProject.name}</h2></div><span>{task.segment_count} 个片段 · {task.message}</span></header><div className="platform-segment-list">{task.segments.map((segment) => <article key={segment.segment_id}><div><strong>{segment.speaker.speaker_name}</strong><span>{segment.speaker.speaker_kind === "narration" ? "旁白" : segment.speaker.speaker_kind === "named" ? "角色" : "待确认"} · {segment.emotion}</span></div><p>{segment.text}</p><small>{segment.speaker.voice_status === "unmatched" ? "暂无匹配声音" : "已有声音候选"}</small></article>)}</div></section>}
+    </section>
+  );
+}
+
+export function TextProjectWorkbench({ project, onBack, onOpenCatalog }: Pick<ShortTextWorkbenchProps, "onBack" | "onOpenCatalog"> & { project: PlatformProject }) {
+  const projectId = project.project_id;
+  const { data: workspace, isPending, error, refetch } = useQuery({
+    queryKey: ["text-project-workspace", projectId],
+    queryFn: () => fetchPlatformProjectWorkspace(projectId),
+    retry: false,
+    refetchInterval: ({ state }) => state.data?.voice_decisions?.some(
+      ({ generation }) => generation?.status === "queued" || generation?.status === "running",
+    ) ? 1000 : false,
+  });
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const task = workspace?.tasks[0];
+  const decisions = workspace?.voice_decisions ?? [];
+  const speakers = [...new Set(task?.segments.map(({ speaker }) => speaker.speaker_name) ?? [])];
+
+  async function run(action: () => Promise<unknown>, failure: string) {
+    setBusy(true);
+    setMessage("");
+    try {
+      await action();
+      await refetch({ throwOnError: true });
+    } catch (problem) {
+      setMessage(problem instanceof Error ? problem.message : failure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function acceptCandidate(decision: ProjectVoiceDecision) {
+    const selected = decision.selected_match;
+    if (!selected?.version_id) return;
+    await acceptProjectVoiceSnapshot(projectId, {
+      speaker_key: decision.speaker_key,
+      display_name: decision.display_name,
+      source: "catalog",
+      catalog_asset_id: selected.asset_id,
+      catalog_version_id: selected.version_id,
+      match_score: selected.score,
+      match_reasons: selected.reasons,
+    });
+  }
+
+  return (
+    <section className="short-text-workbench">
+      <header className="short-text-header">
+        <div className="short-text-title">
+          <button className="icon-button" aria-label="返回平台首页" title="返回平台首页" onClick={onBack}><ArrowLeft size={17} /></button>
+          <div><h1>{project.name}</h1></div>
+        </div>
+        <button className="secondary-button" onClick={onOpenCatalog}><Library size={14} />基础音色库</button>
+      </header>
+      {isPending && <p role="status">正在读取项目</p>}
+      {(error || message) && <p role="alert">{message || error?.message}</p>}
+      {error && !workspace && <button className="secondary-button" onClick={() => void refetch()}>重新读取</button>}
+      {workspace && !task && <button className="primary-button" disabled={busy} onClick={() => void run(() => createQuickVoicePreview(projectId), "文本分析失败")}>
+        {busy ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}分析文本
+      </button>}
+      {task && <>
+        <section className="short-text-result-card">
+          <header><h2>分析结果</h2><span>{task.segment_count} 个片段</span></header>
+          <div className="platform-segment-list">{task.segments.map((segment) =>
+            <article key={segment.segment_id}>
+              <div><strong>{segment.speaker.speaker_name}</strong><span>{segment.emotion}</span></div>
+              <p>{segment.text}</p>
+              <small>{segment.speaker.voice_status === "unmatched" ? "暂无匹配声音" : "已有声音候选"}</small>
+            </article>
+          )}</div>
+        </section>
+        <section className="short-text-result-card">
+          <header><h2>声音决策</h2></header>
+          <div className="platform-decision-list">{speakers.map((speaker) => {
+            const decision = decisions.find((item) => item.speaker_key === speaker);
+            const generation = decision?.generation;
+            return <article className="platform-decision-row" key={speaker}>
+              <div><strong>{speaker}</strong>{decision && <small>{generation?.error || decision.reason}</small>}</div>
+              {!decision && <button className="secondary-button" disabled={busy} onClick={() => void run(
+                () => matchOrGenerateVoice(projectId, { speaker_key: speaker, display_name: speaker, minimum_score: 0.58 }), "声音匹配失败",
+              )}>匹配声音</button>}
+              {decision?.action === "catalog_match" && decision.selected_match && <button className="secondary-button" disabled={busy} onClick={() => void run(() => acceptCandidate(decision), "绑定项目声音失败")}>接受候选</button>}
+              {decision?.action === "generate_candidate" && <button className="secondary-button" disabled={busy} onClick={() => void run(() => startVoiceDecisionGeneration(projectId, decision.decision_id), "生成候选失败")}>生成候选</button>}
+              {decision?.action === "generation_started" && <span className="platform-decision-status">{generation?.status === "complete" ? "待审核" : generation?.status === "failed" ? "生成失败" : "正在生成"}</span>}
+              {decision?.action === "reuse_snapshot" && <span className="platform-decision-status">已绑定项目声音</span>}
+            </article>;
+          })}</div>
+        </section>
+      </>}
     </section>
   );
 }
