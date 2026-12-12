@@ -1,5 +1,5 @@
-.workflow-experience, .platform-ui-experiments { --bg: #111218; --panel: #191b23; --text: #eef0f5; --muted: #9ca2b1; --border: #353947; --accent: var(--theme-accent-text); }
-:root[data-theme=light] .workflow-experience, :root[data-theme=light] .platform-ui-experiments { --bg: #f1f3f8; --panel: #fff; --text: #252937; --muted: #667083; --border: #d5dae5; --accent: var(--theme-accent-strong); }
+.workflow-experience { --bg: #111218; --panel: #191b23; --text: #eef0f5; --muted: #9ca2b1; --border: #353947; --accent: var(--theme-accent-text); }
+:root[data-theme=light] .workflow-experience { --bg: #f1f3f8; --panel: #fff; --text: #252937; --muted: #667083; --border: #d5dae5; --accent: var(--theme-accent-strong); }
 .workflow-experience { padding: 28px; min-width: 0; color: var(--text); overflow-y: auto; background: var(--bg); }
 .experience-header, .experience-project-bar, .experience-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .experience-header { justify-content: space-between; margin-bottom: 22px; }
@@ -40,9 +40,4 @@
 .experience-output audio { width: 100%; }
 .experience-output a { justify-self: start; }
 .experience-card summary { cursor: pointer; font-size: 13px; padding: 10px 0; }
-.platform-ui-experiments { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
-.platform-ui-entry { flex: 1 1 250px; display: grid; gap: 7px; text-align: left; border: 1px solid var(--border); border-radius: 13px; padding: 18px; background: var(--panel); color: var(--text); cursor: pointer; }
-.platform-ui-entry strong { font-size: 15px; }
-.platform-ui-entry span { font-size: 12px; color: var(--muted); }
-.platform-ui-entry:hover { border-color: var(--accent); }
 @media (max-width: 850px) { .workflow-experience { padding: 16px; } .experience-standard-grid { grid-template-columns: minmax(0, 1fr); } .experience-card { grid-column: 1; padding: 16px; } .experience-review-row { grid-template-columns: minmax(0, 1fr); } }

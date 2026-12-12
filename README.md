@@ -193,7 +193,7 @@ npm.cmd --prefix frontend ci
 
 ## 启动、状态与测试
 
-图形启动器和 CMD 启动器共享同一个可见的服务所有者。不要直接启动 Vite、FastAPI 或模型工作进程，这会绕过进度显示和进程清理。
+`run` 打开或激活图形启动器。图形启动器在后台托管服务，进度和日志显示在启动器窗口。服务就绪后可在该窗口打开 WebUI。
 
 ```powershell
 .\Start-ZwVoice.cmd run
@@ -202,7 +202,7 @@ npm.cmd --prefix frontend ci
 .\Start-ZwVoice.cmd test
 ```
 
-`run` 会打开 WebUI `http://127.0.0.1:5173/`；启动器负责模型预加载、云端/本地分析进度、服务日志和 Windows Job Object 清理。`test` 通过同一启动器链路运行后端测试、前端生产构建和运行时端点检查。修改图形启动器源码后运行：
+启动器负责模型预加载、云端和本地分析进度、服务日志及 Windows Job Object 清理。`test` 通过启动器运行后端测试、前端生产构建和运行时端点检查。构建图形启动器的命令如下。
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_gui_launcher.ps1

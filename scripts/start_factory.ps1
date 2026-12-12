@@ -462,6 +462,9 @@ using System.Text;
 namespace ZwVoiceLauncher {
     public static class NativeJob {
         private const uint CREATE_SUSPENDED = 0x00000004;
+        private const uint CREATE_NO_WINDOW = 0x08000000;
+        private const uint STARTF_USESTDHANDLES = 0x00000100;
+        private const uint DUPLICATE_SAME_ACCESS = 0x00000002;
         private const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
         private const uint SYNCHRONIZE = 0x00100000;
         private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x00001000;
@@ -571,6 +574,25 @@ namespace ZwVoiceLauncher {
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool CloseHandle(IntPtr handle);
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr GetStdHandle(int standardHandle);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool DuplicateHandle(IntPtr sourceProcess, IntPtr sourceHandle,
+            IntPtr targetProcess, out IntPtr targetHandle, uint access, bool inherit, uint options);
+
+        private static IntPtr InheritStandardHandle(int standardHandle) {
+            IntPtr handle = GetStdHandle(standardHandle);
+            IntPtr current = GetCurrentProcess();
+            IntPtr copy;
+            if (!DuplicateHandle(current, handle, current, out copy, 0, true, DUPLICATE_SAME_ACCESS))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            return copy;
+        }
+
         public static IntPtr CreateKillOnCloseJob() {
             IntPtr job = CreateJobObject(IntPtr.Zero, null);
             if (job == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -589,7 +611,7 @@ namespace ZwVoiceLauncher {
             return job;
         }
 
-        public static int StartInJob(IntPtr job, string executable, string[] arguments, string workingDirectory) {
+        public static int StartInJob(IntPtr job, string executable, string[] arguments, string workingDirectory, bool hidden) {
             var parts = new List<string>();
             parts.Add(QuoteArgument(executable));
             foreach (string argument in arguments) parts.Add(QuoteArgument(argument));
@@ -597,9 +619,22 @@ namespace ZwVoiceLauncher {
             var startup = new STARTUPINFO();
             startup.cb = Marshal.SizeOf(typeof(STARTUPINFO));
             PROCESS_INFORMATION process;
-            if (!CreateProcess(executable, commandLine, IntPtr.Zero, IntPtr.Zero, false, CREATE_SUSPENDED,
-                               IntPtr.Zero, workingDirectory, ref startup, out process))
-                throw new Win32Exception(Marshal.GetLastWin32Error());
+            try {
+                if (hidden) {
+                    startup.dwFlags = STARTF_USESTDHANDLES;
+                    startup.hStdInput = InheritStandardHandle(-10);
+                    startup.hStdOutput = InheritStandardHandle(-11);
+                    startup.hStdError = InheritStandardHandle(-12);
+                }
+                uint flags = hidden ? CREATE_SUSPENDED | CREATE_NO_WINDOW : CREATE_SUSPENDED;
+                if (!CreateProcess(executable, commandLine, IntPtr.Zero, IntPtr.Zero, hidden, flags,
+                                   IntPtr.Zero, workingDirectory, ref startup, out process))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+            } finally {
+                if (startup.hStdInput != IntPtr.Zero) CloseHandle(startup.hStdInput);
+                if (startup.hStdOutput != IntPtr.Zero) CloseHandle(startup.hStdOutput);
+                if (startup.hStdError != IntPtr.Zero) CloseHandle(startup.hStdError);
+            }
             try {
                 if (!AssignProcessToJobObject(job, process.hProcess)) {
                     int error = Marshal.GetLastWin32Error();
@@ -720,7 +755,7 @@ function Start-ManagedProcess {
         [string]$WorkingDirectory
     )
     Write-Host "[启动] $Name" -ForegroundColor Cyan
-    $processId = [ZwVoiceLauncher.NativeJob]::StartInJob($jobHandle, $Executable, $Arguments, $WorkingDirectory)
+    $processId = [ZwVoiceLauncher.NativeJob]::StartInJob($jobHandle, $Executable, $Arguments, $WorkingDirectory, ($GuiOwnerPid -gt 0))
     $process = [System.Diagnostics.Process]::GetProcessById($processId)
     $managedProcesses.Add($process)
     return $process
@@ -1054,15 +1089,9 @@ try {
     }
 
     if ($Mode -eq 'test') {
-        $previousNonInteractive = $env:ZW_VOICE_NONINTERACTIVE
-        $env:ZW_VOICE_NONINTERACTIVE = '1'
-        try {
-            Invoke-ManagedTest -Name '启动器单实例检查' -Executable $env:ComSpec -Arguments @(
-                '/d', '/c', (Join-Path $factoryRoot 'Start-ZwVoice.cmd'), 'run'
-            ) -WorkingDirectory $factoryRoot
-        } finally {
-            $env:ZW_VOICE_NONINTERACTIVE = $previousNonInteractive
-        }
+        Invoke-ManagedTest -Name '启动器单实例检查' -Executable $env:ComSpec -Arguments @(
+            '/d', '/c', (Join-Path $factoryRoot 'Start-ZwVoice.cmd'), 'gui-run', "$PID"
+        ) -WorkingDirectory $factoryRoot
         Invoke-CodeChecks
         Write-Host '启动、模型预加载、运行状态检查和自动化测试全部通过。' -ForegroundColor Green
     } else {

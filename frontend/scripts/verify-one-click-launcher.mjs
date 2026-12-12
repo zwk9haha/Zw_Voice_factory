@@ -9,6 +9,7 @@ const voxcpmWorkerSource = readFileSync(fileURLToPath(new URL("../../model_worke
 const fastWorkerSource = readFileSync(fileURLToPath(new URL("../../model_workers/fast_tts_server.py", import.meta.url)), "utf8");
 const indexWorkerSource = readFileSync(fileURLToPath(new URL("../../model_workers/indextts_server.py", import.meta.url)), "utf8");
 const gptSovitsSource = readFileSync(fileURLToPath(new URL("../../models/tts_tools/gpt_sovits/api_v2.py", import.meta.url)), "utf8");
+const launcherCommand = readFileSync(new URL("../../Start-ZwVoice.cmd", import.meta.url), "utf8");
 
 assert.match(preparationSource, /zw-continuous-quality-opened:\$\{runId\}/);
 assert.match(preparationSource, /sessionStorage\.getItem\(continuousQualityNavigationKey\(runId\)\)/);
@@ -30,6 +31,11 @@ assert.match(launcherSource, /message\.Contains\("GET \/api\/tags"/);
 assert.match(launcherSource, /ApplyProgress\(trimmed\);[\s\S]*if \(IsRoutineLog\(trimmed\)\)/);
 assert.doesNotMatch(launcherSource, /Color\.FromArgb\(53, 200, 182\)/);
 assert.match(startFactorySource, /run_quiet_ollama\.ps1/);
+assert.match(launcherCommand, /start "" "%~dp0ZwVoiceFactoryLauncher\.exe"/i);
+assert.doesNotMatch(launcherCommand, /^start[^\r\n]+%ComSpec%/im);
+assert.match(launcherSource, /private Process StartGuiOwnerCommand\(\)[\s\S]*?CreateNoWindow = true/);
+assert.doesNotMatch(launcherSource, /CreateNoWindow = false/);
+assert.match(startFactorySource, /CREATE_NO_WINDOW[\s\S]*STARTF_USESTDHANDLES/);
 assert.match(voxcpmWorkerSource, /uvicorn\.run\([\s\S]*access_log=False/);
 assert.match(fastWorkerSource, /uvicorn\.run\([\s\S]*access_log=False/);
 assert.match(indexWorkerSource, /uvicorn\.run\([\s\S]*access_log=False/);

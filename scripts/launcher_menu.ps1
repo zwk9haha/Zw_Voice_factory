@@ -59,7 +59,7 @@ while ($true) {
 
     switch ($choice) {
         '1' {
-            & $launcherPath own
+            & $launcherPath run
             $operationExitCode = $LASTEXITCODE
         }
         '2' {

@@ -1,11 +1,11 @@
-import { ArrowRight, BookOpenText, CheckCircle2, FileAudio, FileText, GitBranch, Library, LoaderCircle, RefreshCw, Sparkles, WandSparkles } from "lucide-react";
-import { useEffect, useState } from "react";
-import { acceptProjectVoiceSnapshot, createPlatformProject, createQuickVoicePreview, fetchPlatformProjectWorkspace, matchOrGenerateVoice, startVoiceDecisionGeneration } from "./api";
+import { ArrowRight, BookOpenText, CheckCircle2, FileAudio, FileText, GitBranch, Library, LoaderCircle, RefreshCw, Sparkles, Upload, WandSparkles } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { acceptProjectVoiceSnapshot, createPlatformProject, createQuickVoicePreview, fetchPlatformProjectWorkspace, importTxtSource, matchOrGenerateVoice, startVoiceDecisionGeneration } from "./api";
 import { ProjectWorkflowPanel } from "./ProjectWorkflowPanel";
 import { WorkflowProjectExperience } from "./WorkflowProjectExperience";
 import { WorkflowLayoutExperience } from "./WorkflowLayoutExperience";
 import type { ExperienceVariant } from "./WorkflowProjectExperience";
-import type { PlatformProject, PlatformProjectType, ProjectVoiceDecision, PlatformTextSegment, VoiceTask } from "./types";
+import type { PlatformProject, PlatformProjectType, ProjectVoiceDecision, PlatformTextSegment, SourceSummary, VoiceTask } from "./types";
 
 interface PlatformHomeProps {
   projects: PlatformProject[];
@@ -13,6 +13,7 @@ interface PlatformHomeProps {
   onRefresh: () => void;
   onOpenNovel: (projectId: string) => void;
   onProjectCreated: (project: PlatformProject) => void;
+  onNovelImported: (source: SourceSummary) => void;
   onOpenCatalog: () => void;
   onOpenShortText: () => void;
   onOpenWorkflowStudio: (projectId?: string) => void;
@@ -48,10 +49,12 @@ function formatTime(value: string): string {
   return new Date(value).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-export function PlatformHome({ projects, loading, onRefresh, onOpenNovel, onProjectCreated, onOpenCatalog, onOpenShortText, onOpenWorkflowStudio }: PlatformHomeProps) {
+export function PlatformHome({ projects, loading, onRefresh, onOpenNovel, onProjectCreated, onNovelImported, onOpenCatalog, onOpenShortText, onOpenWorkflowStudio }: PlatformHomeProps) {
   const [name, setName] = useState("");
   const [contentType, setContentType] = useState<PlatformProjectType>("short_text");
   const [text, setText] = useState("");
+  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [workflowProjectId, setWorkflowProjectId] = useState<string | null>(null);
   const [task, setTask] = useState<VoiceTask | null>(null);
@@ -79,19 +82,52 @@ export function PlatformHome({ projects, loading, onRefresh, onOpenNovel, onProj
     setWorkflowProjectId((current) => current && projects.some((project) => project.project_id === current) ? current : null);
   }, [projects]);
 
+  function selectSourceFile(file: File): void {
+    if (!/\.txt$/i.test(file.name) || !file.size || file.size > 32 * 1024 * 1024) {
+      setMessage("请选择非空且不超过 32 MB 的 TXT 文件");
+      return;
+    }
+    setSourceFile(file);
+    setName((current) => current.trim() ? current : file.name.slice(0, -4).trim().slice(0, 120));
+    setMessage("");
+  }
+
   async function createProject(): Promise<void> {
-    if (!name.trim() || !text.trim()) {
+    const projectName = name.trim();
+    if (!projectName || (!sourceFile && !text.trim())) {
       setMessage("请填写项目名称和文本内容");
       return;
     }
     setBusy("create");
     setMessage("");
     try {
-      const project = await createPlatformProject(name.trim(), contentType, text.trim());
-      onProjectCreated(project);
-      setSelectedProjectId(project.project_id);
+      if (contentType === "novel") {
+        const file = sourceFile ?? new File([text], "source.txt", { type: "text/plain" });
+        const source = await importTxtSource(file, projectName);
+        onNovelImported(source);
+      } else {
+        let content = text.trim();
+        if (sourceFile) {
+          const bytes = await sourceFile.arrayBuffer();
+          try {
+            content = new TextDecoder("utf-8", { fatal: true }).decode(bytes).trim();
+          } catch {
+            try {
+              content = new TextDecoder("gb18030", { fatal: true }).decode(bytes).trim();
+            } catch {
+              throw new Error("无法读取 TXT，请使用 UTF-8 或 GB18030 编码");
+            }
+          }
+        }
+        if (!content) throw new Error("文本内容为空");
+        if (Array.from(content).length > 200_000) throw new Error("此内容类型最多支持 20 万字");
+        const project = await createPlatformProject(projectName, contentType, content);
+        onProjectCreated(project);
+        setSelectedProjectId(project.project_id);
+      }
       setName("");
       setText("");
+      setSourceFile(null);
       setMessage("项目已创建，可以开始分析");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "项目创建失败");
@@ -201,15 +237,23 @@ export function PlatformHome({ projects, loading, onRefresh, onOpenNovel, onProj
         <div className="platform-hero-actions"><button className="secondary-button" onClick={() => onOpenWorkflowStudio()}><GitBranch size={14} />工作流编排</button><button className="secondary-button" onClick={onOpenCatalog}><Library size={14} />基础音色库</button><button className="secondary-button" onClick={onRefresh} disabled={loading}><RefreshCw size={14} className={loading ? "spin" : ""} />刷新项目</button></div>
       </header>
 
-      <div className="platform-ui-experiments"><button className="platform-ui-entry" onClick={() => openExperience("standard")}><strong>A · 统一项目工作台</strong><span>按制作顺序导入、审核、生成并导出；工作流决定所需操作。</span></button><button className="platform-ui-entry" onClick={() => openExperience("layout")}><strong>B · 自定义项目工作台</strong><span>编辑组件顺序、分栏和宽度，保存适合自己的项目布局。</span></button></div>
       <div className="platform-home-grid">
         <section className="platform-create-card">
           <div className="platform-card-heading"><div><span className="eyebrow">NEW VOICE PROJECT</span><h2>新建音声项目</h2></div><button className="text-button platform-short-text-link" onClick={onOpenShortText}><WandSparkles size={13} />短文本配置</button></div>
           <label><span>项目名称</span><input value={name} maxLength={120} placeholder="例如：第三章 · 对话试听" onChange={(event) => setName(event.target.value)} /></label>
           <label><span>内容类型</span><select value={contentType} onChange={(event) => setContentType(event.target.value as PlatformProjectType)}>{Object.entries(typeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-          <label className="platform-textarea-label"><span>输入文本</span><textarea value={text} rows={8} placeholder="输入一段旁白或对白，平台会先分析说话人和表达要求" onChange={(event) => setText(event.target.value)} /></label>
-          <footer><small>{text.length.toLocaleString()} 字</small><button className="primary-button" onClick={() => void createProject()} disabled={busy === "create"}>{busy === "create" ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}创建项目</button></footer>
-          {message && <p className="platform-feedback">{message}</p>}
+          <div className="platform-source-file">
+            <input ref={fileInput} className="hidden-file-input" type="file" accept=".txt,text/plain" aria-label="选择 TXT 文件" tabIndex={-1} onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) selectSourceFile(file);
+            }} />
+            <button type="button" className="secondary-button" disabled={busy === "create"} onClick={() => fileInput.current?.click()}><Upload size={14} />导入 TXT</button>
+            {sourceFile && <><span title={sourceFile.name}>{sourceFile.name}</span><button type="button" className="text-button" disabled={busy === "create"} onClick={() => { setSourceFile(null); setMessage(""); }}>移除文件</button></>}
+          </div>
+          {!sourceFile && <label className="platform-textarea-label"><span>输入文本</span><textarea value={text} rows={8} placeholder="粘贴或输入原文" onChange={(event) => setText(event.target.value)} /></label>}
+          <footer><small>{sourceFile ? `${sourceFile.size.toLocaleString()} 字节` : `${text.length.toLocaleString()} 字`}</small><button className="primary-button" onClick={() => void createProject()} disabled={busy === "create"}>{busy === "create" ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}{sourceFile ? "创建并导入" : "创建项目"}</button></footer>
+          {message && <p className="platform-feedback" role="status">{message}</p>}
         </section>
 
         <section className="platform-projects-card">

@@ -29,4 +29,8 @@ const demo = projectUiDemoDefinition();
 assert.equal(demo.nodes.filter((node) => node.node_type.startsWith("human.")).length, 2);
 assert.equal(demo.outputs[0].display, "audio");
 assert.equal(demo.inputs[0].required, true);
+const platformHome = readFileSync(new URL("../src/PlatformHome.tsx", import.meta.url), "utf8");
+assert.doesNotMatch(platformHome, /platform-ui-experiments/);
+assert.match(platformHome, /type="file" accept="\.txt,text\/plain"/);
+assert.match(platformHome, /importTxtSource\(/);
 console.log("Project UI layout recovery, review access, isolation, and shared demo contract verified");

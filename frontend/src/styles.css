@@ -83,6 +83,9 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .platform-create-card input:focus, .platform-create-card select:focus, .platform-create-card textarea:focus { border-color: var(--theme-accent-border); box-shadow: 0 0 0 2px var(--theme-accent-soft); }
 .platform-create-card > footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 13px; }
 .platform-create-card > footer small { color: #696e7a; }
+.platform-source-file { display: flex; align-items: center; gap: 8px; margin-top: 13px; }
+.platform-source-file > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.platform-source-file > button { flex-shrink: 0; }
 .platform-feedback { margin: 10px 0 0; color: #bdc1ca; font-size: 11px; }
 .platform-project-list { display: grid; gap: 7px; margin-top: 12px; max-height: 430px; overflow: auto; }
 .platform-project-card { min-width: 0; display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 54px; padding: 7px 8px; border: 1px solid #292b34; border-radius: 6px; background: #131419; }

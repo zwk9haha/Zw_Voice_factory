@@ -3,28 +3,22 @@ setlocal
 chcp 65001 >nul
 title Zw Voice Factory
 
-if /i "%~1"=="run" goto launch_visible
+if /i "%~1"=="run" goto launch_ui
 if /i "%~1"=="gui-run" goto launch_gui
-if /i "%~1"=="own" goto own
 if not "%~1"=="" goto direct
-
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start_factory.ps1" focus >nul 2>&1
-if "%ERRORLEVEL%"=="0" exit /b 0
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\launcher_menu.ps1"
-exit /b %ERRORLEVEL%
+goto launch_ui
 
 :direct
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start_factory.ps1" %*
 exit /b %ERRORLEVEL%
 
-:launch_visible
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start_factory.ps1" status >nul 2>&1
-if "%ERRORLEVEL%"=="0" (
-    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start_factory.ps1" run
-    exit /b %ERRORLEVEL%
+:launch_ui
+if not exist "%~dp0ZwVoiceFactoryLauncher.exe" (
+    echo [ERROR] ZwVoiceFactoryLauncher.exe is missing. Build it with scripts\build_gui_launcher.ps1.
+    exit /b 1
 )
-start "Zw Voice Factory" "%ComSpec%" /d /c ""%~f0" own"
-exit /b 0
+start "" "%~dp0ZwVoiceFactoryLauncher.exe"
+exit /b %ERRORLEVEL%
 
 :launch_gui
 if "%~2"=="" (
@@ -33,9 +27,3 @@ if "%~2"=="" (
 )
 powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start_factory.ps1" run -GuiOwnerPid %~2 -NoBrowser
 exit /b %ERRORLEVEL%
-
-:own
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\start_factory.ps1" run
-set "launcher_code=%ERRORLEVEL%"
-if not "%launcher_code%"=="0" powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\launcher_menu.ps1" -PauseAfterFailure
-exit /b %launcher_code%

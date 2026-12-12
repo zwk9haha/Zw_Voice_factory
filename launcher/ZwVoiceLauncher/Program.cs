@@ -367,11 +367,8 @@ internal sealed class LauncherForm : Form
             FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe",
             WorkingDirectory = _factoryRoot,
             UseShellExecute = false,
-            // Keep the service owner console visible when the launcher is
-            // started from a desktop/agent session.  This gives operators a
-            // concrete owner window to inspect and lets the launcher process
-            // lifecycle be verified independently of the WinForms surface.
-            CreateNoWindow = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8,
@@ -398,6 +395,7 @@ internal sealed class LauncherForm : Form
         {
             throw new InvalidOperationException("无法创建服务启动进程。");
         }
+        process.StandardInput.Close();
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         return process;
