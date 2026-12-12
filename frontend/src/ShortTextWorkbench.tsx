@@ -156,7 +156,7 @@ export function TextProjectWorkbench({ project, onBack, onOpenCatalog }: Pick<Sh
             const decision = decisions.find((item) => item.speaker_key === speaker);
             const generation = decision?.generation;
             return <article className="platform-decision-row" key={speaker}>
-              <div><strong>{speaker}</strong>{decision && <small>{generation?.error || decision.reason}</small>}</div>
+              <div><strong>{speaker}</strong>{decision && <small>{decision.reason}</small>}</div>
               {!decision && <button className="secondary-button" disabled={busy} onClick={() => void run(
                 () => matchOrGenerateVoice(projectId, { speaker_key: speaker, display_name: speaker, minimum_score: 0.58 }), "声音匹配失败",
               )}>匹配声音</button>}
