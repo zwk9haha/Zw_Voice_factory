@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
+from urllib.parse import unquote
 
-from fastapi import FastAPI
+from fastapi import Body, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .continuous_production import ContinuousProductionService, create_continuous_production_router
@@ -89,46 +92,43 @@ def create_app(
         allow_headers=["*"],
     )
     voice_samples_root = root / "assets" / "voice_samples"
-    if voice_samples_root.is_dir():
-        application.mount(
-            "/media/voice-samples",
-            StaticFiles(directory=voice_samples_root),
-            name="voice-samples",
-        )
-    application.mount(
-        "/media/outputs/audio",
-        StaticFiles(directory=root / "outputs" / "audio"),
-        name="output-audio",
-    )
-    application.mount(
-        "/media/outputs/projects",
-        StaticFiles(directory=root / "outputs" / "projects"),
-        name="project-assets",
-    )
     platform_assets_root = root / "outputs" / "platform"
     platform_assets_root.mkdir(parents=True, exist_ok=True)
-    application.mount(
-        "/media/outputs/platform",
-        StaticFiles(directory=platform_assets_root),
-        name="platform-assets",
-    )
-    application.mount(
-        "/media/outputs/rvc-previews",
-        StaticFiles(directory=root / "outputs" / "rvc" / "previews"),
-        name="rvc-previews",
-    )
     experiment_root = root / "outputs" / "runtime" / "genie-ab-test"
     experiment_root.mkdir(parents=True, exist_ok=True)
-    application.mount(
-        "/media/outputs/experiments",
-        StaticFiles(directory=experiment_root),
-        name="experiment-assets",
-    )
-    application.mount(
-        "/media/outputs/voice-catalog",
-        StaticFiles(directory=voice_catalog.catalog_root),
-        name="voice-catalog-assets",
-    )
+    media_directories = {
+        "/media/outputs/audio": (root / "outputs" / "audio", "output-audio"),
+        "/media/outputs/projects": (root / "outputs" / "projects", "project-assets"),
+        "/media/outputs/platform": (platform_assets_root, "platform-assets"),
+        "/media/outputs/rvc-previews": (root / "outputs" / "rvc" / "previews", "rvc-previews"),
+        "/media/outputs/experiments": (experiment_root, "experiment-assets"),
+        "/media/outputs/voice-catalog": (voice_catalog.catalog_root, "voice-catalog-assets"),
+    }
+    if voice_samples_root.is_dir():
+        media_directories["/media/voice-samples"] = (voice_samples_root, "voice-samples")
+    media_files = {}
+    for prefix, (directory, name) in media_directories.items():
+        files = StaticFiles(directory=directory)
+        media_files[prefix + "/"] = files
+        application.mount(prefix, files, name=name)
+
+    @application.post("/api/audio/playback", response_class=FileResponse)
+    def read_playback_audio(source: str = Body(embed=True, max_length=2_000)) -> FileResponse:
+        if "?" in source or "#" in source:
+            raise HTTPException(404, "找不到可播放的音频")
+        path = unquote(source)
+        if Path(path).suffix.lower() in {".wav", ".mp3", ".m4a", ".flac", ".ogg", ".webm", ".aac", ".opus"}:
+            for prefix, files in media_files.items():
+                if not path.startswith(prefix):
+                    continue
+                relative = path.removeprefix(prefix)
+                if any(part in {"", ".", ".."} for part in relative.split("/")) or any(mark in relative for mark in ("\\", ":", "\0")):
+                    break
+                file_path, info = files.lookup_path(relative)
+                if info and stat.S_ISREG(info.st_mode):
+                    return FileResponse(file_path, stat_result=info, media_type="application/octet-stream")
+                break
+        raise HTTPException(404, "找不到可播放的音频")
     application.include_router(create_preparation_router(preparation))
     application.include_router(create_fast_route_router(fast_route))
     application.include_router(create_genie_router(GenieExperimentService(root, selected_model_gateway)))

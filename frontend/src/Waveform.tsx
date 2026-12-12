@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { readPlaybackAudio } from "./audioPlayback";
 import type { CharacterSummary } from "./types";
 
 interface WaveformProps {
@@ -41,11 +42,8 @@ function loadPeaks(src: string, barCount: number): Promise<number[]> {
   const cacheKey = `${barCount}:${src}`;
   const cached = peakCache.get(cacheKey);
   if (cached) return cached;
-  const pending = fetch(src, { cache: "force-cache" })
-    .then((response) => {
-      if (!response.ok) throw new Error(`音频读取失败：${response.status}`);
-      return response.arrayBuffer();
-    })
+  const pending = readPlaybackAudio(src)
+    .then((response) => response.arrayBuffer())
     .then((content) => audioDecoder().decodeAudioData(content))
     .then((buffer) => extractPeaks(buffer, barCount))
     .catch((error) => {

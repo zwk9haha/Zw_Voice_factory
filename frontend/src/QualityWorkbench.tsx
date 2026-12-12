@@ -4,6 +4,7 @@ import { AdvancedSettingsPanel, DEFAULT_PROGRAM_LOUDNESS_POLICY, DEFAULT_QUALITY
 import { AudioPlayer } from "./AudioPlayer";
 import { cancelQualityQueue, createAudioJob, deleteQualityCache, fetchAudioJob, fetchAudioJobs, fetchContinuousProduction, fetchPreparationPreview, fetchProductionSettings, fetchRvcWorkspace, mergeQualityAudio, openQualityAudioStream, reprocessQualityLoudness, reprocessQualityRvc, updateDirectorSegmentVoice, updateProductionPreferences, updateReferenceVoicePrompt, uploadReferenceAudio } from "./api";
 import { normalizeAudioToWav } from "./audioFile";
+import { readPlaybackAudio, usePlaybackSource } from "./audioPlayback";
 import { consumeQualityPcmStream, QualityPcmPlayer } from "./qualityAudioStream";
 import { collectReusableQualityJobs, resolveQualityVoice } from "./qualityRouting";
 import { GenieExperimentPanel } from "./GenieExperimentPanel";
@@ -152,6 +153,7 @@ export function QualityWorkbench({ qualityModel, qualityModelLabel, sources, sel
   const [continuousRun, setContinuousRun] = useState<ContinuousProductionRun | null>(null);
   const [rvcWorkspace, setRvcWorkspace] = useState<RvcWorkspace | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const { loadSource: loadPlaybackSource, clearSource: clearPlaybackSource } = usePlaybackSource();
   const jobsRef = useRef<Record<string, AudioJob>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -383,7 +385,7 @@ export function QualityWorkbench({ qualityModel, qualityModelLabel, sources, sel
     streamAbortRef.current = null;
     pcmPlayerRef.current?.stop();
     setStreamView(null);
-    audioRef.current?.pause();
+    clearPlaybackSource();
     setPlaying(null);
     let active = true;
     setLoadingProject(true);
@@ -411,7 +413,7 @@ export function QualityWorkbench({ qualityModel, qualityModelLabel, sources, sel
       if (active) setLoadingProject(false);
     });
     return () => { active = false; };
-  }, [selectedProjectId]);
+  }, [selectedProjectId, clearPlaybackSource]);
 
   useEffect(() => {
     if (!selectedProjectId) {
@@ -539,7 +541,6 @@ export function QualityWorkbench({ qualityModel, qualityModelLabel, sources, sel
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     void pcmPlayerRef.current?.dispose();
-    audioRef.current?.pause();
     recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
     if (recordingTimerRef.current !== null) window.clearInterval(recordingTimerRef.current);
     if (locationTimerRef.current !== null) window.clearTimeout(locationTimerRef.current);
@@ -550,7 +551,7 @@ export function QualityWorkbench({ qualityModel, qualityModelLabel, sources, sel
     if (recordingSeconds >= 120 && recorderRef.current?.state === "recording") recorderRef.current.stop();
   }, [recordingSeconds]);
 
-  function toggleAudio(audioId: string, audioUrl: string | null) {
+  async function toggleAudio(audioId: string, audioUrl: string | null) {
     const audio = audioRef.current;
     if (!audio || !audioUrl) {
       setOperationFeedback("暂无可播放音频");
@@ -570,14 +571,15 @@ export function QualityWorkbench({ qualityModel, qualityModelLabel, sources, sel
       setPlaying(null);
       return;
     }
-    audio.pause();
-    audio.src = audioUrl;
-    audio.currentTime = 0;
-    setPlaying(audioId);
-    audio.play().catch((error: unknown) => {
+    try {
+      if (!await loadPlaybackSource(audio, audioUrl)) return;
+      setPlaying(audioId);
+      await audio.play();
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
       setPlaying(null);
       setOperationFeedback(errorMessage(error));
-    });
+    }
   }
 
   function updateStreamView(queue: StreamQueue, status: StreamPlaybackView["status"]) {
@@ -678,9 +680,10 @@ export function QualityWorkbench({ qualityModel, qualityModelLabel, sources, sel
       }
       if (cachedJob?.output_url) {
         try {
-          const response = await fetch(cachedJob.output_url, { cache: "no-store" });
-          if (!response.ok) throw new Error(`第 ${queue.startIndex + segmentIndex + 1} 句缓存读取失败`);
-          const startTime = await player.appendWav(await response.arrayBuffer());
+          const response = await readPlaybackAudio(cachedJob.output_url);
+          const bytes = await response.arrayBuffer();
+          if (streamQueueRef.current !== queue) return;
+          const startTime = await player.appendWav(bytes);
           if (startTime === null) throw new Error("PCM 播放器未就绪");
           schedulePcmSegmentStart(player, queue, current, segmentIndex, startTime);
           queue.lastScheduledIndex = segmentIndex;
@@ -688,6 +691,7 @@ export function QualityWorkbench({ qualityModel, qualityModelLabel, sources, sel
           queue.submitIndex += 1;
           continue;
         } catch (error) {
+          if (streamQueueRef.current !== queue) return;
           player.stop();
           streamQueueRef.current = null;
           streamPlayingSegmentRef.current = null;
@@ -829,17 +833,27 @@ export function QualityWorkbench({ qualityModel, qualityModelLabel, sources, sel
         const audio = audioRef.current;
         if (!audio) return;
         const audioId = `stream:${current.segment_id}`;
+        updateStreamView(queue, "buffering");
+        try {
+          if (!await loadPlaybackSource(audio, job.output_url)) return;
+        } catch (error) {
+          if (streamQueueRef.current !== queue) return;
+          queue.skipped.add(current.segment_id);
+          queue.playIndex += 1;
+          setOperationFeedback(`当前句音频加载失败：${errorMessage(error)}`);
+          continue;
+        }
+        if (streamQueueRef.current !== queue) return;
         streamPlayingSegmentRef.current = current.segment_id;
+        if (queue.paused) return;
         selectChapterForSegment(queue.startIndex + queue.playIndex);
-        audio.pause();
-        audio.src = job.output_url;
-        audio.currentTime = 0;
         setPlaying(audioId);
         updateStreamView(queue, "playing");
         setOperationFeedback(`流式播放第 ${queue.startIndex + queue.playIndex + 1} 句 · 剩余 ${queue.targets.length - queue.playIndex - 1} 句`);
         try {
           await audio.play();
         } catch (error) {
+          if (streamQueueRef.current !== queue || streamPlayingSegmentRef.current !== current.segment_id) return;
           queue.paused = true;
           setPlaying(null);
           updateStreamView(queue, "paused");
@@ -867,7 +881,7 @@ export function QualityWorkbench({ qualityModel, qualityModelLabel, sources, sel
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     pcmPlayerRef.current?.stop();
-    audioRef.current?.pause();
+    clearPlaybackSource();
     setPlaying(null);
     setSubmittingBatch(false);
     setStreamView({
@@ -937,7 +951,7 @@ export function QualityWorkbench({ qualityModel, qualityModelLabel, sources, sel
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     pcmPlayerRef.current?.stop();
-    audioRef.current?.pause();
+    clearPlaybackSource();
     setPlaying(null);
     setStreamView(null);
     if (!projectId) return;
@@ -1105,6 +1119,7 @@ export function QualityWorkbench({ qualityModel, qualityModelLabel, sources, sel
   function handleAudioEnded() {
     const queue = streamQueueRef.current;
     const segmentId = streamPlayingSegmentRef.current;
+    clearPlaybackSource();
     if (!queue || !segmentId || queue.targets[queue.playIndex]?.segment_id !== segmentId) {
       setPlaying(null);
       return;
@@ -1121,6 +1136,7 @@ export function QualityWorkbench({ qualityModel, qualityModelLabel, sources, sel
   function handleAudioError() {
     const queue = streamQueueRef.current;
     const segmentId = streamPlayingSegmentRef.current;
+    clearPlaybackSource();
     if (!queue || !segmentId || queue.targets[queue.playIndex]?.segment_id !== segmentId) {
       setPlaying(null);
       setOperationFeedback("音频加载失败");

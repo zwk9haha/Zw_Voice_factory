@@ -1,6 +1,7 @@
 import { Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
+import { usePlaybackSource } from "./audioPlayback";
 
 interface AudioPlayerProps {
   src: string;
@@ -18,26 +19,39 @@ function formatTime(value: number) {
 
 export function AudioPlayer({ src, label, className = "", onPlay }: AudioPlayerProps) {
   const audioRef = useRef<HTMLAudioElement>(null);
+  const { loadSource, clearSource } = usePlaybackSource();
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.pause();
-    audio.load();
     setDuration(0);
     setCurrentTime(0);
     setPlaying(false);
-  }, [src]);
+    setLoading(false);
+    setFailed(false);
+    return clearSource;
+  }, [src, clearSource]);
 
   async function togglePlayback() {
     const audio = audioRef.current;
     if (!audio) return;
     if (audio.paused) {
-      await audio.play().catch(() => setPlaying(false));
+      setLoading(true);
+      setFailed(false);
+      try {
+        if (!audio.hasAttribute("src") && !await loadSource(audio, src)) return;
+        await audio.play();
+      } catch {
+        clearSource();
+        setFailed(true);
+        setPlaying(false);
+      } finally {
+        setLoading(false);
+      }
     } else {
       audio.pause();
     }
@@ -65,8 +79,7 @@ export function AudioPlayer({ src, label, className = "", onPlay }: AudioPlayerP
       <audio
         ref={audioRef}
         className="audio-player__native"
-        preload="metadata"
-        src={src}
+        preload="none"
         onLoadedMetadata={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
         onDurationChange={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
         onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
@@ -74,10 +87,10 @@ export function AudioPlayer({ src, label, className = "", onPlay }: AudioPlayerP
         onPause={() => setPlaying(false)}
         onEnded={() => { setPlaying(false); setCurrentTime(0); }}
       />
-      <button className="audio-player__button" type="button" title={playing ? "暂停" : "播放"} aria-label={playing ? "暂停" : "播放"} onClick={() => void togglePlayback()}>
+      <button className="audio-player__button" type="button" title={playing ? "暂停" : "播放"} aria-label={playing ? "暂停" : "播放"} disabled={loading} onClick={() => void togglePlayback()}>
         {playing ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
       </button>
-      <span className="audio-player__time">{formatTime(currentTime)} / {formatTime(duration)}</span>
+      <span className="audio-player__time">{failed ? "播放失败" : `${formatTime(currentTime)} / ${formatTime(duration)}`}</span>
       <input
         className="audio-player__timeline"
         type="range"

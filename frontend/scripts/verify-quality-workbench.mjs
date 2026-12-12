@@ -98,6 +98,8 @@ assert.match(workbenchSource, /locateScriptSegment\(segment\.segment_id\)/);
 assert.match(workbenchSource, /segmentClickTimerRef\.current = window\.setTimeout/);
 assert.match(workbenchSource, /queue\.paused = true/);
 assert.match(workbenchSource, /onPlay=\{pauseStreamForSinglePreview\}/);
+assert.match(workbenchSource, /loadPlaybackSource\(audio, job\.output_url\)/);
+assert.doesNotMatch(workbenchSource, /audio\.src\s*=/);
 assert.match(workbenchSource, /queue\.playIndex \+ STREAM_LOOKAHEAD_SENTENCES \+ 1/);
 assert.doesNotMatch(workbenchSource, /player\.waitForPlayback\(\)/);
 assert.match(workbenchSource, /后台继续加载后续句/);

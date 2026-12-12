@@ -225,6 +225,21 @@ def test_voxcpm_job_is_queued_generated_and_served(tmp_path: Path) -> None:
     assert audio.status_code == 200
     assert audio.headers["content-type"].startswith("audio/wav")
 
+    playback = asyncio.run(request(app, "POST", "/api/audio/playback", json={"source": completed["output_url"]}))
+    assert playback.status_code == 200
+    assert playback.headers["content-type"] == "application/octet-stream"
+    assert "content-disposition" not in playback.headers
+    assert playback.content == audio.content
+
+    for source in (
+        "/media/outputs/audio/jobs/%2E%2E/%2E%2E/jobs/private.wav",
+        "/media/outputs/audio/jobs/missing.wav",
+        "/media/outputs/projects/project-1/project.json",
+        "http://localhost/media/outputs/audio/jobs/sample.wav",
+    ):
+        invalid = asyncio.run(request(app, "POST", "/api/audio/playback", json={"source": source}))
+        assert invalid.status_code == 404
+
 
 def test_fast_route_job_uses_lightweight_voice_and_route_cache(tmp_path: Path) -> None:
     gateway = FakeModelGateway()

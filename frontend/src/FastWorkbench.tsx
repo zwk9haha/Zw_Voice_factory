@@ -1,6 +1,7 @@
 import { Check, ChevronLeft, ChevronRight, CircleStop, Download, Gauge, Layers3, ListMusic, LoaderCircle, Pause, Play, RefreshCw, Sparkles, Trash2, Users, Volume2, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AudioPlayer } from "./AudioPlayer";
+import { usePlaybackSource } from "./audioPlayback";
 import { cancelFastQueue, createAudioJob, deleteFastCache, fetchAudioJobs, fetchFastRouteWorkspace, fetchPreparationPreview, fetchProductionSettings, fetchRvcWorkspace, mergeFastAudio, updateFastVoice } from "./api";
 import type { AudioJob, FastRouteWorkspace, FastVoiceOption, MergedAudio, PreparationPreview, PreparedDirectorSegment, ProductionSettings, ProductionStageId, ReferencePlanItem, RvcCharacterView, RvcWorkspace, SourceSummary } from "./types";
 import { Waveform } from "./Waveform";
@@ -66,6 +67,7 @@ export function FastWorkbench({ sources, selectedProjectId, selectedSliceId, onP
   const [streamView, setStreamView] = useState<StreamView | null>(null);
   const [mergedAudio, setMergedAudio] = useState<MergedAudio | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const { loadSource: loadPlaybackSource, clearSource: clearPlaybackSource } = usePlaybackSource();
   const jobsRef = useRef<Record<string, AudioJob>>({});
   const streamSessionRef = useRef(0);
   const streamQueueRef = useRef<StreamQueue | null>(null);
@@ -164,7 +166,7 @@ export function FastWorkbench({ sources, selectedProjectId, selectedSliceId, onP
     streamSessionRef.current += 1;
     streamQueueRef.current = null;
     setStreamView(null);
-    audioRef.current?.pause();
+    clearPlaybackSource();
     setPlaying(null);
     setLoading(true);
     let active = true;
@@ -195,7 +197,7 @@ export function FastWorkbench({ sources, selectedProjectId, selectedSliceId, onP
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [selectedProjectId]);
+  }, [selectedProjectId, clearPlaybackSource]);
 
   useEffect(() => {
     if (!selectedProjectId || !pendingCount) return;
@@ -215,7 +217,6 @@ export function FastWorkbench({ sources, selectedProjectId, selectedSliceId, onP
   useEffect(() => () => {
     streamSessionRef.current += 1;
     streamQueueRef.current = null;
-    audioRef.current?.pause();
   }, []);
 
   async function saveVoice(characterId: string, voiceId: string) {
@@ -284,7 +285,7 @@ export function FastWorkbench({ sources, selectedProjectId, selectedSliceId, onP
     const sessionId = streamSessionRef.current + 1;
     streamSessionRef.current = sessionId;
     streamQueueRef.current = null;
-    audioRef.current?.pause();
+    clearPlaybackSource();
     setPlaying(null);
     try {
       const cancelled = await cancelFastQueue(selectedProjectId);
@@ -345,14 +346,22 @@ export function FastWorkbench({ sources, selectedProjectId, selectedSliceId, onP
       }
       if (job?.status !== "complete" || !job.output_url || !audioRef.current) return;
       const audioId = `stream:${current.segment_id}`;
-      if (playing === audioId && !audioRef.current.paused) return;
-      audioRef.current.src = job.output_url;
-      await audioRef.current.play();
+      if (playing === audioId) return;
+      const audio = audioRef.current;
+      if (!await loadPlaybackSource(audio, job.output_url) || streamQueueRef.current !== queue) return;
+      await audio.play();
+      if (streamQueueRef.current !== queue) return;
       setPlaying(audioId);
       const absoluteIndex = segments.findIndex((segment) => segment.segment_id === current.segment_id);
       setStreamView({ currentSegmentId: current.segment_id, currentIndex: absoluteIndex, remaining: queue.targets.length - queue.playIndex, status: "playing" });
     } catch (error) {
-      if (streamSessionRef.current === sessionId) setFeedback(errorMessage(error));
+      if (streamSessionRef.current === sessionId) {
+        clearPlaybackSource();
+        streamQueueRef.current = null;
+        setStreamView(null);
+        setPlaying(null);
+        setFeedback(errorMessage(error));
+      }
     } finally {
       streamPumpBusyRef.current = false;
     }
@@ -361,7 +370,7 @@ export function FastWorkbench({ sources, selectedProjectId, selectedSliceId, onP
   async function stopStream() {
     streamSessionRef.current += 1;
     streamQueueRef.current = null;
-    audioRef.current?.pause();
+    clearPlaybackSource();
     setPlaying(null);
     setStreamView(null);
     if (!selectedProjectId) return;
@@ -388,6 +397,7 @@ export function FastWorkbench({ sources, selectedProjectId, selectedSliceId, onP
 
   function handleAudioEnded() {
     const queue = streamQueueRef.current;
+    clearPlaybackSource();
     if (!queue || !playing?.startsWith("stream:")) {
       setPlaying(null);
       return;
@@ -405,16 +415,24 @@ export function FastWorkbench({ sources, selectedProjectId, selectedSliceId, onP
     }
   }
 
-  function toggleAudio(id: string, url: string | null) {
-    if (!url || !audioRef.current) return;
+  async function toggleAudio(id: string, url: string | null) {
+    const audio = audioRef.current;
+    if (!url || !audio) return;
     if (streamQueueRef.current) void stopStream();
-    if (playing === id && !audioRef.current.paused) {
-      audioRef.current.pause();
+    if (playing === id && !audio.paused) {
+      audio.pause();
       setPlaying(null);
       return;
     }
-    audioRef.current.src = url;
-    audioRef.current.play().then(() => setPlaying(id)).catch((error: unknown) => setFeedback(errorMessage(error)));
+    try {
+      if (!await loadPlaybackSource(audio, url)) return;
+      setPlaying(id);
+      await audio.play();
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      setPlaying(null);
+      setFeedback(errorMessage(error));
+    }
   }
 
   async function removeCache(jobIds: string[]) {

@@ -30,7 +30,7 @@ if (!styles.includes(".audio-player") || !styles.includes("background: transpare
   throw new Error("The shared audio player must inherit its surrounding surface");
 }
 
-if (/const\s+waveform\s*=\s*\[/i.test(waveform) || !waveform.includes("decodeAudioData") || !waveform.includes("fetch(src")) {
+if (/const\s+waveform\s*=\s*\[/i.test(waveform) || !waveform.includes("decodeAudioData") || !waveform.includes("readPlaybackAudio(src)")) {
   throw new Error("Waveform must decode each local audio source instead of rendering a fixed bar pattern");
 }
 
